@@ -1,14 +1,17 @@
-# ImageOptimWin v1 原生架构实验（不用于生产）
+# ImageOptimWin v1 原生架构实验（非正式版）
 
-原型采用 C++20 / Win32、CMake、MSVC /MT，沿用现有应用图标。参考 SpineJsonOptimizer 的原生编译方式，不修改当前 WPF 稳定版。当前只包含 SVG 候选文件体积验证：选择或拖入 SVG，使用固定 SVGM v0.4.0 safe 模式，临时目录输出；不修改、覆盖或保存原图，候选文件在验证后删除。尚未迁移其他图片格式、后台队列、取消操作、主题、偏好设置、备份恢复、RSA/双源自动更新。实验 UI 同步等待单个引擎最多约 15 秒，不能当作成品。
+采用 C++20 / Win32、CMake、MSVC /MT，沿用应用图标。PNG/JPEG/GIF/SVG 默认无损，SVGM 0.4.0 safe，无 .NET / Node.js。保守地默认保留栅格图片元数据；有损压缩从菜单手动启用（质量 80）。已接入后台批处理、停止、清除、再优化、选中项恢复。图片路径使用 Unicode。
 
-选择 SVGM 的原因：官方 Windows x64 ZIP 830981 字节，官方 OXVG v0.0.10 完整 Windows x64 CLI 26000896 字节（包含额外功能）。SVGCleaner 0.9.5 更小但版本较旧。SVGM 采用 MIT/Apache-2.0，测试后再决定正式引擎。下载固定 SHA-256 的原生引擎，用户侧不需要 Node.js。
+每个引擎只处理临时副本；候选经过 XML 或 WIC 格式、尺寸/帧数检查，再择小。替换前检查文件身份、大小与时间；同卷 ReplaceFile 创建原图备份。实验版把隐藏备份留在原图目录，即使清除记录或退出也不会删除，避免实验版本造成不可逆损失。取消当前引擎通过 Windows Job Object 终止子进程树。恢复前需要确认；不要直接用于不可替代的素材。文件检查与替换之间仍有极短的并发修改窗口，检查不是完整像素验证。
 
-Windows 实验构建（需 CMake 和 MSVC）：
+尚未完成：正式界面/主题、细化引擎设置与持久化、设置迁移、目录递归、多任务并行、签名双源自动更新与跨架构回滚。当前一次处理一个图片，不能作为 v0.9.6 的自动升级包。
+
+Windows 构建（CMake + MSVC）：
 
     cmake -S native/windows -B dist/native-build -A x64
     cmake --build dist/native-build --config Release
+    ./native/bundle-engines.ps1
 
-将已验证的 svgm.exe 放到原型旁的 tools 目录。native/tests/svg_probe.py 对合成 SVG 测量体积、检查源文件未变和 XML 输出，并可使用 Chrome/Edge 检查渲染像素。样本通过不代表任意 SVG 的语义、字体、动画、外部资源或嵌入场景等价。正式产品需补充真实资产、大规模回归和跨架构更新验证。
+将 Release 下的 ImageOptimNativeProbe.exe 复制到 dist/native-preview，与 tools 同目录。测试使用合成样例，CI 包含原生压缩/恢复/取消与 SVG 像素比较。有限样例不保证任意文件的语义、颜色管理、动画、字体及嵌入场景一致性。
 
-独立实验流水线只在 experiment/native-v1 分支运行，不创建 GitHub Release，不签名发布，不同步 CNB，不影响 latest。
+只在 experiment/native-v1 分支生成 CI Artifacts，不创建正式 Release，不同步 CNB，不影响 main/latest。

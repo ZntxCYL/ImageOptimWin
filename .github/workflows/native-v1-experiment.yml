@@ -1,4 +1,4 @@
-name: Native v1 SVG experiment (no release)
+name: Native v1 image experiment (no release)
 on:
   push:
     branches: [experiment/native-v1]
@@ -24,35 +24,20 @@ jobs:
           New-Item -ItemType Directory -Force "$out/tools" | Out-Null
           Copy-Item dist/native-build/Release/ImageOptimNativeProbe.exe $out
           Write-Host "Win32 prototype bytes: $((Get-Item "$out/ImageOptimNativeProbe.exe").Length)"
-      - name: Retrieve pinned native SVGM x64
+      - name: Bundle all pinned native engines and licenses (no Node.js)
         shell: pwsh
         run: |
-          $zip = "dist/svgm.zip"
-          Invoke-WebRequest -Uri "https://github.com/madebyfrmwrk/svgm/releases/download/v0.4.0/svgm-x86_64-pc-windows-msvc.zip" -OutFile $zip
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "d5efdba3b8b03859a990dc869cc38af69d5ea27eb139f888c80c4a87ee166bd6") { throw "SVGM release checksum mismatch" }
-          Expand-Archive $zip -DestinationPath dist/svgm-unpacked
-          $engine = @(Get-ChildItem dist/svgm-unpacked -Recurse -File -Filter svgm.exe)
-          if ($engine.Count -ne 1) { throw "Expected exactly one native SVG CLI" }
-          Copy-Item $engine[0].FullName dist/native-preview/tools/svgm.exe
-          Write-Host "SVGM native EXE bytes: $($engine[0].Length)"
-          & ./dist/native-preview/tools/svgm.exe --version
-          if ($LASTEXITCODE) { throw "SVGM failed to launch" }
-          $source = "https://raw.githubusercontent.com/madebyfrmwrk/svgm/20841583dfe93acfa02298fcd22d7d381446bc99"
-          foreach ($license in @("LICENSE-MIT", "LICENSE-APACHE")) {
-            Invoke-WebRequest -Uri "$source/$license" -OutFile "dist/native-preview/tools/$license"
-          }
-          $mit = git hash-object dist/native-preview/tools/LICENSE-MIT
-          $apache = git hash-object dist/native-preview/tools/LICENSE-APACHE
-          if ($mit -ne "1d53a192b429cba6f4fadab0ddca7fd7a2eb8d00" -or $apache -ne "981f35019fd2f189b746015bee7cb19b513f2626") { throw "License source checksum mismatch" }
-      - name: Test Win32 subprocess launch and original preservation
+          ./native/bundle-engines.ps1
+          if (Test-Path dist/native-preview/tools/node.exe) { throw "Unexpected Node.js runtime" }
+          if (Test-Path dist/native-preview/tools/svgo) { throw "Unexpected SVGO dependency" }
+          Get-ChildItem dist/native-preview/tools -File | Select-Object Name,Length
+      - name: Exercise native image replacement, restore and cancellation
         shell: pwsh
         run: |
-          $fixture = Join-Path (Resolve-Path dist) "测试 空格.svg"
-          '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><!-- test comment --><rect x="1" y="2" width="30" height="40" fill="#ff0000"/></svg>' | Set-Content -LiteralPath $fixture -Encoding utf8
-          $before = (Get-FileHash -LiteralPath $fixture).Hash
-          $proc = Start-Process -FilePath "./dist/native-preview/ImageOptimNativeProbe.exe" -ArgumentList @("--self-test", ('"' + $fixture + '"')) -Wait -PassThru
-          if ($proc.ExitCode -ne 0) { throw "Win32 native SVG launch failed: $($proc.ExitCode)" }
-          if ((Get-FileHash -LiteralPath $fixture).Hash -ne $before) { throw "Original file changed" }
+          python -m pip install pillow
+          if ($LASTEXITCODE) { throw "Pillow install failed" }
+          python native/tests/raster_probe.py dist/native-preview/ImageOptimNativeProbe.exe
+          if ($LASTEXITCODE) { throw "Native image integration failed" }
       - name: Compare SVG size and rendered pixels
         shell: pwsh
         run: |
@@ -63,7 +48,7 @@ jobs:
           if (!(Test-Path $browser)) { throw "No browser available for render test" }
           python native/tests/svg_probe.py --engine dist/native-preview/tools/svgm.exe --browser "$browser"
           if ($LASTEXITCODE) { throw "SVG compatibility experiment failed" }
-      - name: Measure experimental ZIP (not full ImageOptimWin)
+      - name: Measure native image preview ZIP (no updater)
         shell: pwsh
         run: |
           Copy-Item native/README.md dist/native-preview
