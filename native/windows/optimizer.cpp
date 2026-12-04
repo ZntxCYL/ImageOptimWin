@@ -117,31 +117,31 @@ std::vector<Invocation> runs(const fs::path& in,const fs::path& dir,const Option
     const auto level=o.level==1?L"2":o.level==3?L"6":L"4";
     if(e==L".png"){
         auto out=dir/L"oxipng.png";std::vector<std::wstring> a{L"-o",level};
-        if(o.strip){a.push_back(L"--strip");a.push_back(L"safe");}
+        if(o.stripPng){a.push_back(L"--strip");a.push_back(L"safe");}
         a.insert(a.end(),{L"--out",out.wstring(),in.wstring()});
-        r.push_back({L"OxiPNG",L"oxipng.exe",out,a});
-        if(o.lossy){
+        if(o.oxipng)r.push_back({L"OxiPNG",L"oxipng.exe",out,a});
+        if(o.lossy&&o.pngquant){
             out=dir/L"pngquant.png";
-            r.push_back({L"pngquant",L"pngquant.exe",out,{L"--force",L"--quality",std::to_wstring(std::max(0,o.quality-20))+L"-"+std::to_wstring(o.quality),L"--output",out.wstring(),in.wstring()}});
+            r.push_back({L"pngquant",L"pngquant.exe",out,{L"--force",L"--quality",std::to_wstring(std::max(0,o.pngQuality-20))+L"-"+std::to_wstring(o.pngQuality),L"--output",out.wstring(),in.wstring()}});
         }
     }else if(e==L".jpg"||e==L".jpeg"){
         auto out=dir/L"jpegtran.jpg";
-        std::vector<std::wstring> a{L"-copy",o.strip?L"none":L"all",L"-optimize"};
+        std::vector<std::wstring> a{L"-copy",o.stripJpeg?L"none":L"all",L"-optimize"};
         if(o.level==3)a.push_back(L"-progressive");
         a.insert(a.end(),{L"-outfile",out.wstring(),in.wstring()});
-        if(!o.lossy)r.push_back({L"MozJPEG",L"jpegtran.exe",out,a});
+        if(!o.lossy&&o.jpegtran)r.push_back({L"MozJPEG",L"jpegtran.exe",out,a});
         auto dest=dir/L"jpegoptim";fs::create_directory(dest);
-        a={L"--dest="+dest.wstring()};if(o.strip)a.push_back(L"--strip-all");if(o.lossy)a.push_back(L"--max="+std::to_wstring(o.quality));
-        a.push_back(in.wstring());r.push_back({L"JPEGOptim",L"jpegoptim.exe",dest/in.filename(),a});
-    }else if(e==L".gif"){
+        a={L"--dest="+dest.wstring()};if(o.stripJpeg)a.push_back(L"--strip-all");if(o.lossy)a.push_back(L"--max="+std::to_wstring(o.jpegQuality));
+        a.push_back(in.wstring());if(o.jpegoptim)r.push_back({L"JPEGOptim",L"jpegoptim.exe",dest/in.filename(),a});
+    }else if(e==L".gif"&&o.gifsicle){
         auto out=dir/L"gifsicle.gif";r.push_back({L"Gifsicle",L"gifsicle.exe",out,{L"-O3",in.wstring(),L"-o",out.wstring()}});
-    }else if(e==L".svg"){
+    }else if(e==L".svg"&&o.svgm){
         auto out=dir/L"svgm.svg";r.push_back({L"SVGM",L"svgm.exe",out,{in.wstring(),L"--preset",L"safe",L"--no-config",L"-o",out.wstring()}});
     }
     return r;
 }
-int execute(const Invocation& invocation,std::atomic_bool& stop,const fs::path& cwd){
-    auto exe=tools_directory()/invocation.exe;
+int execute(const Invocation& invocation,std::atomic_bool& stop,const fs::path& cwd,const Options& options){
+    auto exe=(options.tools.empty()?tools_directory():options.tools)/invocation.exe;
     if(!fs::is_regular_file(exe))return -1;
     auto command=quote(exe.wstring());for(auto& arg:invocation.args)command+=L" "+quote(arg);
     STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
@@ -189,9 +189,11 @@ Result optimize(const fs::path& source,const Options& options,std::atomic_bool& 
         auto input=work.p/(L"input"+e);fs::copy_file(src,input);
         if(!original.same(Snapshot(src)))throw std::runtime_error("Input changed while copying");
         fs::path best;std::wstring engine;auto size=r.before;bool ok=false;
-        for(auto& run:runs(input,work.p,options)){
+        auto invocations=runs(input,work.p,options);
+        if(invocations.empty()){r.success=true;r.message=L"未启用相应引擎";return r;}
+        for(auto& run:invocations){
             if(stop.load())break;
-            if(execute(run,stop,work.p)!=0)continue;
+            if(execute(run,stop,work.p,options)!=0)continue;
             std::error_code ec;
             auto n=fs::file_size(run.output,ec);
             if(ec){

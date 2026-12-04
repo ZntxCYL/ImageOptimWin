@@ -16,3 +16,8 @@ The automated bundler fixes the SHA-256 values of **every downloaded Windows ZIP
 **Important licensing reminder**: For public/commercial redistribution, review the current upstream license texts, GPL obligations (including appropriate corresponding source and notices), and license compatibility/combined-work questions with your distribution plan. Source archives alone are not a blanket compliance guarantee. The build artifact is best treated as an engineering/test build until this review is done. Generated images are not automatically subject to the pngquant GPL license.
 
 Download integrity is checked against the pinned checksums before any downloaded native Windows EXE is accepted. This protects against accidental asset substitution; it is not a code-signing or malware scan substitute. The native experimental application itself never downloads binaries when users open or use it.
+
+Native frontend build-only dependencies (linked statically):
+- nlohmann/json 3.12.0, MIT, pinned commit 55f93686c01528224f448c19128836e7df245f72.
+- miniz 3.1.2, MIT / public domain components; pinned upstream amalgamated ZIP SHA-256.
+Both upstream license files are copied into tools/licenses/.

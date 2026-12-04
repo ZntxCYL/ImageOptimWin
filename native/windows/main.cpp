@@ -1,5 +1,11 @@
 #include "optimizer.h"
+#include "settings.h"
+#include "update.h"
+#include <dwmapi.h>
+#include <uxtheme.h>
 #include <windows.h>
+#include <windowsx.h>
+#include <objbase.h>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -17,11 +23,18 @@ namespace fs=std::filesystem;
 using nativeopt::Options;
 using nativeopt::Result;
 namespace {
-constexpr UINT Add=100, Clear=101, Stop=102, Again=103, Restore=104, Lossy=105, More=106, About=107;
-constexpr UINT ResultMessage=WM_APP+1, BatchDone=WM_APP+2, JobStarted=WM_APP+3;
+constexpr UINT Add=100, Clear=101, Stop=102, Again=103, Restore=104, Lossy=105, More=106, About=107, Preferences=108, CheckUpdate=109, ShowFolder=110, Remove=111, SelectedAgain=112;
+constexpr UINT ResultMessage=WM_APP+1, BatchDone=WM_APP+2, JobStarted=WM_APP+3, UpdateChecked=WM_APP+4, UpdateDownloaded=WM_APP+5;
 HWND list{}, add{}, clear{}, stopBtn{}, again{}, restoreBtn{}, more{}, status{};
 std::atomic_bool stopping{false};
-std::thread worker;
+std::thread worker,updateWorker;
+std::atomic_bool updateCancel{false};
+bool updating=false,updateSilent=false;
+std::optional<nativeupdate::Release> offered;
+bool blocking_update(){return updating&&!updateSilent;}
+struct UpdateNotice{std::optional<nativeupdate::Release> release;fs::path workspace;std::wstring error;};
+HBRUSH themeBrush=nullptr;
+bool dark=false;
 bool running=false,closePending=false;
 Options options;
 struct Entry{fs::path path;Result result;std::wstring status=L"等待处理";};
@@ -54,13 +67,14 @@ void footer(){
     }
     auto text=entries.empty()?std::wstring(L"拖放 PNG · JPEG · GIF · SVG 到此处"):
         std::to_wstring(finished)+L" / "+std::to_wstring(entries.size())+L" 张 · 节省 "+size_text(saved);
+    if(blocking_update())text=L"正在检查或下载更新…";
     if(running)text=stopping.load()?L"正在停止…":L"正在优化 · "+text;
     SetWindowTextW(status,text.c_str());
-    ShowWindow(clear,!running&&!entries.empty()?SW_SHOW:SW_HIDE);
-    ShowWindow(again,!running&&!entries.empty()?SW_SHOW:SW_HIDE);
+    ShowWindow(clear,!running&&!blocking_update()&&!entries.empty()?SW_SHOW:SW_HIDE);
+    ShowWindow(again,!running&&!blocking_update()&&!entries.empty()?SW_SHOW:SW_HIDE);
     ShowWindow(stopBtn,running?SW_SHOW:SW_HIDE);
-    ShowWindow(restoreBtn,!running&&backup?SW_SHOW:SW_HIDE);
-    EnableWindow(add,!running);EnableWindow(more,!running);EnableWindow(stopBtn,!stopping.load());
+    ShowWindow(restoreBtn,!running&&!blocking_update()&&backup?SW_SHOW:SW_HIDE);
+    EnableWindow(add,!running&&!blocking_update());EnableWindow(more,!running&&!blocking_update());EnableWindow(stopBtn,!stopping.load());
 }
 void layout(HWND w){
     RECT r{};GetClientRect(w,&r);int width=static_cast<int>(r.right),height=static_cast<int>(r.bottom);
@@ -89,8 +103,22 @@ void append(const fs::path& file){
         if(ListView_InsertItem(list,&item)<0){entries.pop_back();return;}redraw(entries.size()-1);
     }catch(...){}
 }
+void append_path(const fs::path& file){
+    std::error_code ec;
+    auto attr=GetFileAttributesW(file.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES||(attr&FILE_ATTRIBUTE_REPARSE_POINT))return;
+    if(!(attr&FILE_ATTRIBUTE_DIRECTORY)){append(file);return;}
+    fs::recursive_directory_iterator it(file,fs::directory_options::skip_permission_denied,ec),end;
+    size_t visited=0;
+    while(!ec&&it!=end&&visited++<100000&&entries.size()<10000){
+        auto a=GetFileAttributesW(it->path().c_str());
+        if(a==INVALID_FILE_ATTRIBUTES||(a&FILE_ATTRIBUTE_REPARSE_POINT))it.disable_recursion_pending();
+        else if(!(a&FILE_ATTRIBUTE_DIRECTORY))append(it->path());
+        it.increment(ec);
+    }
+}
 void start(HWND w,std::vector<size_t> indices){
-    if(running||indices.empty())return;
+    if(running||blocking_update()||indices.empty())return;
     if(worker.joinable())worker.join();
     struct Task{size_t index;fs::path path,backup;};
     std::vector<Task> tasks;
@@ -149,15 +177,66 @@ void revert(HWND w){
         e.status=L"已恢复";redraw(static_cast<size_t>(i));footer();
     }else MessageBoxW(w,error.c_str(),Title,MB_OK|MB_ICONERROR);
 }
+void apply_theme(HWND w){
+    dark=nativeopt::dark_theme(options);
+    if(themeBrush)DeleteObject(themeBrush);
+    themeBrush=CreateSolidBrush(dark?RGB(32,33,36):RGB(248,248,248));
+    BOOL useDark=dark;
+    DwmSetWindowAttribute(w,20,&useDark,sizeof(useDark));
+    auto bg=dark?RGB(32,33,36):RGB(255,255,255);
+    ListView_SetBkColor(list,bg);ListView_SetTextBkColor(list,bg);ListView_SetTextColor(list,dark?RGB(235,235,235):RGB(25,25,25));
+    SetWindowTheme(list,dark?L"DarkMode_Explorer":L"Explorer",nullptr);
+    InvalidateRect(w,nullptr,TRUE);InvalidateRect(list,nullptr,TRUE);
+}
+void check_updates(HWND w,bool silent){
+    if(running||updating)return;
+    if(updateWorker.joinable())updateWorker.join();
+    updating=true;updateSilent=silent;updateCancel=false;footer();
+    updateWorker=std::thread([w]{
+        auto n=std::make_unique<UpdateNotice>();
+        try{n->release=nativeupdate::check(updateCancel);}catch(...){n->error=L"暂时无法检查 GitHub / CNB 更新。";}
+        if(PostMessageW(w,UpdateChecked,0,reinterpret_cast<LPARAM>(n.get())))n.release();
+    });
+}
+void begin_download(HWND w){
+    if(!offered)return;
+    auto release=*offered;offered.reset();updating=true;updateSilent=false;updateCancel=false;footer();
+    updateWorker=std::thread([w,release=std::move(release)]{
+        auto n=std::make_unique<UpdateNotice>();
+        try{n->workspace=nativeupdate::download(release,updateCancel);n->release=release;}
+        catch(...){n->error=L"更新下载或签名校验失败，未安装任何文件。";}
+        if(PostMessageW(w,UpdateDownloaded,0,reinterpret_cast<LPARAM>(n.get())))n.release();
+    });
+}
+void prompt_update(HWND w){
+    if(!offered||running||updating||closePending)return;
+    auto msg=L"发现新版本 "+nativeupdate::widen(offered->version)+L"。下载并安装？";
+    if(MessageBoxW(w,msg.c_str(),Title,MB_YESNO|MB_ICONQUESTION)==IDYES)begin_download(w);
+    else offered.reset();
+}
 void menu(HWND w){
     auto m=CreatePopupMenu();
-    AppendMenuW(m,MF_STRING|(options.lossy?MF_CHECKED:0),Lossy,L"允许有损压缩（质量 80）");
-    AppendMenuW(m,MF_SEPARATOR,0,nullptr);AppendMenuW(m,MF_STRING,About,L"关于 · v1.0.0 实验版");
+    AppendMenuW(m,MF_STRING,Preferences,L"偏好设置…");
+    AppendMenuW(m,MF_STRING,CheckUpdate,L"检查更新");
+    AppendMenuW(m,MF_SEPARATOR,0,nullptr);AppendMenuW(m,MF_STRING,About,L"关于 ImageOptimWin");
     RECT r{};GetWindowRect(more,&r);auto cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTALIGN,r.right,r.top,0,w,nullptr);DestroyMenu(m);
-    if(cmd==Lossy){
-        if(options.lossy)options.lossy=false;
-        else if(MessageBoxW(w,L"有损压缩可能降低画质。是否开启？",Title,MB_YESNO|MB_ICONWARNING)==IDYES)options.lossy=true;
-    }else if(cmd==About)MessageBoxW(w,L"ImageOptimWin v1.0.0 原生实验版\nC++ / Win32 · 无 .NET / Node.js\n此版本不包含自动更新。",Title,MB_OK);
+    if(cmd==Preferences){if(nativeopt::edit_settings(w,options))apply_theme(w);}
+    else if(cmd==CheckUpdate)check_updates(w,false);
+    else if(cmd==About)MessageBoxW(w,L"ImageOptimWin 1.0.0 原生实验版\nC++ / Win32 · 无 .NET / Node.js\nGitHub + 腾讯 CNB · RSA / SHA-256",Title,MB_OK);
+}
+void list_menu(HWND w,POINT at){
+    if(running||blocking_update())return;
+    int row=ListView_GetNextItem(list,-1,LVNI_SELECTED);if(row<0)return;
+    auto& e=entries[static_cast<size_t>(row)];auto m=CreatePopupMenu();
+    AppendMenuW(m,MF_STRING,ShowFolder,L"在资源管理器中显示");
+    AppendMenuW(m,MF_STRING,SelectedAgain,L"重新优化所选图片");
+    AppendMenuW(m,MF_STRING|(e.result.backup.empty()?MF_GRAYED:0),Restore,L"恢复原图");
+    AppendMenuW(m,MF_SEPARATOR,0,nullptr);AppendMenuW(m,MF_STRING,Remove,L"从列表移除");
+    auto cmd=TrackPopupMenu(m,TPM_RETURNCMD,at.x,at.y,0,w,nullptr);DestroyMenu(m);
+    if(cmd==ShowFolder){auto args=std::wstring(L"/select,\"")+e.path.wstring()+L"\"";ShellExecuteW(w,L"open",L"explorer.exe",args.c_str(),nullptr,SW_SHOWNORMAL);}
+    else if(cmd==SelectedAgain)start(w,{static_cast<size_t>(row)});
+    else if(cmd==Restore)revert(w);
+    else if(cmd==Remove){if(!e.result.backup.empty()&&MessageBoxW(w,L"移除记录后隐藏原图备份仍会保留，继续？",Title,MB_YESNO)!=IDYES)return;entries.erase(entries.begin()+row);ListView_DeleteItem(list,row);footer();}
 }
 LRESULT CALLBACK WindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
@@ -172,13 +251,13 @@ LRESULT CALLBACK WindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         add=button(Add,L"+");clear=button(Clear,L"清除");stopBtn=button(Stop,L"停止");again=button(Again,L"再优化");restoreBtn=button(Restore,L"恢复原图");more=button(More,L"…");
         status=CreateWindowW(L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_ENDELLIPSIS,0,0,0,0,w,nullptr,nullptr,nullptr);
         for(auto c:{list,add,clear,stopBtn,again,restoreBtn,more,status})SendMessageW(c,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
-        ShowWindow(add,SW_SHOW);ShowWindow(more,SW_SHOW);DragAcceptFiles(w,TRUE);layout(w);footer();return 0;
+        ShowWindow(add,SW_SHOW);ShowWindow(more,SW_SHOW);DragAcceptFiles(w,TRUE);layout(w);apply_theme(w);footer();return 0;
     }
     case WM_GETMINMAXINFO:{auto p=reinterpret_cast<MINMAXINFO*>(lp);p->ptMinTrackSize={600,300};return 0;}
     case WM_SIZE:layout(w);return 0;
     case WM_COMMAND:
         if(LOWORD(wp)==Stop&&running){stopping=true;footer();return 0;}
-        if(running)return 0;
+        if(running||blocking_update())return 0;
         switch(LOWORD(wp)){
             case Add:choose(w);return 0;
             case Clear:clear_records(w);return 0;
@@ -188,8 +267,29 @@ LRESULT CALLBACK WindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         }break;
     case WM_DROPFILES:{
         auto drop=reinterpret_cast<HDROP>(wp);auto first=entries.size();
-        if(!running){UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);for(UINT i=0;i<count;++i){UINT len=DragQueryFileW(drop,i,nullptr,0);std::vector<wchar_t> file(len+1);if(DragQueryFileW(drop,i,file.data(),len+1))append(fs::path(file.data()));}}
-        DragFinish(drop);if(!running)start_new(w,first);return 0;
+        if(!running&&!blocking_update()){UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);for(UINT i=0;i<count;++i){UINT len=DragQueryFileW(drop,i,nullptr,0);std::vector<wchar_t> file(len+1);if(DragQueryFileW(drop,i,file.data(),len+1))append_path(fs::path(file.data()));}}
+        DragFinish(drop);if(!running&&!blocking_update())start_new(w,first);return 0;
+    }
+    case WM_SETTINGCHANGE:if(options.theme==0)apply_theme(w);return 0;
+    case WM_ERASEBKGND:{RECT r{};GetClientRect(w,&r);FillRect(reinterpret_cast<HDC>(wp),&r,themeBrush?themeBrush:GetSysColorBrush(COLOR_WINDOW));return 1;}
+    case WM_CTLCOLORSTATIC:{auto dc=reinterpret_cast<HDC>(wp);SetTextColor(dc,dark?RGB(235,235,235):RGB(25,25,25));SetBkMode(dc,TRANSPARENT);return reinterpret_cast<LRESULT>(themeBrush?themeBrush:GetSysColorBrush(COLOR_WINDOW));}
+    case WM_CONTEXTMENU:if(reinterpret_cast<HWND>(wp)==list){POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};if(pt.x==-1&&pt.y==-1)GetCursorPos(&pt);list_menu(w,pt);return 0;}break;
+    case UpdateChecked:{
+        std::unique_ptr<UpdateNotice> n(reinterpret_cast<UpdateNotice*>(lp));if(updateWorker.joinable())updateWorker.join();updating=false;footer();
+        if(closePending){if(!running)DestroyWindow(w);return 0;}
+        if(!n->error.empty()){if(!updateSilent)MessageBoxW(w,n->error.c_str(),Title,MB_OK|MB_ICONWARNING);return 0;}
+        if(!n->release){if(!updateSilent)MessageBoxW(w,L"当前已是可用的最新版本。",Title,MB_OK);return 0;}
+        offered=n->release;prompt_update(w);
+        return 0;
+    }
+    case UpdateDownloaded:{
+        std::unique_ptr<UpdateNotice> n(reinterpret_cast<UpdateNotice*>(lp));if(updateWorker.joinable())updateWorker.join();updating=false;footer();
+        if(closePending){if(!running)DestroyWindow(w);return 0;}
+        if(!n->error.empty()){MessageBoxW(w,n->error.c_str(),Title,MB_OK|MB_ICONERROR);return 0;}
+        if(n->release&&MessageBoxW(w,L"签名及完整性验证成功。现在退出程序并安装？",Title,MB_YESNO|MB_ICONQUESTION)==IDYES){
+            try{nativeupdate::launch_updater(*n->release,n->workspace);DestroyWindow(w);}
+            catch(...){MessageBoxW(w,L"启动更新器失败，未修改安装目录。",Title,MB_OK|MB_ICONERROR);}
+        }return 0;
     }
     case JobStarted:if(static_cast<size_t>(wp)<entries.size()){entries[wp].status=L"正在压缩";redraw(wp);}return 0;
     case ResultMessage:{
@@ -202,15 +302,18 @@ LRESULT CALLBACK WindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
             e.status=r.message;e.result=std::move(r);redraw(n->index);footer();
         }return 0;
     }
-    case BatchDone:if(worker.joinable())worker.join();running=false;stopping=false;footer();if(closePending)DestroyWindow(w);return 0;
-    case WM_CLOSE:if(running){closePending=true;stopping=true;footer();return 0;}DestroyWindow(w);return 0;
-    case WM_DESTROY:stopping=true;if(worker.joinable())worker.join();PostQuitMessage(0);return 0;
+    case BatchDone:if(worker.joinable())worker.join();running=false;stopping=false;footer();if(closePending){if(!updating)DestroyWindow(w);}else prompt_update(w);return 0;
+    case WM_CLOSE:if(running||updating){closePending=true;stopping=true;updateCancel=true;footer();return 0;}DestroyWindow(w);return 0;
+    case WM_DESTROY:stopping=true;updateCancel=true;if(worker.joinable())worker.join();if(updateWorker.joinable())updateWorker.join();if(themeBrush){DeleteObject(themeBrush);themeBrush=nullptr;}PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(w,msg,wp,lp);
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if(argv&&argc==2&&std::wstring(argv[1])==L"--settings-roundtrip-test"){
+        LocalFree(argv);auto a=nativeopt::load_settings();return nativeopt::save_settings(a)?0:2;
+    }
     if(argv&&argc==4&&std::wstring(argv[1])==L"--restore-test"){
         fs::path input=argv[2],backup=argv[3];LocalFree(argv);std::wstring error;
         return nativeopt::restore(input,backup,error)?0:4;
@@ -230,12 +333,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             return 0;
         }
     }
+    std::wstring healthToken;if(argv&&argc==3&&std::wstring(argv[1])==L"--update-health-token")healthToken=argv[2];
     if(argv)LocalFree(argv);
+    CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    options=nativeopt::load_settings();
     INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&controls);
     WNDCLASSW cls{};cls.lpfnWndProc=WindowProc;cls.hInstance=instance;cls.lpszClassName=L"ImageOptimNativeProbe";
     cls.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
     if(!RegisterClassW(&cls))return 1;
     auto w=CreateWindowW(cls.lpszClassName,Title,WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,760,500,nullptr,nullptr,instance,nullptr);
     if(!w)return 1;ShowWindow(w,show);UpdateWindow(w);
-    MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}return static_cast<int>(msg.wParam);
+    if(!healthToken.empty()&&!nativeupdate::health_marker(healthToken)){DestroyWindow(w);return 1;}
+    check_updates(w,true);
+    MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}CoUninitialize();return static_cast<int>(msg.wParam);
 }

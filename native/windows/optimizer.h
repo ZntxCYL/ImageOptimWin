@@ -5,7 +5,12 @@
 #include <cstdint>
 namespace nativeopt {
 namespace fs=std::filesystem;
-struct Options {bool lossy=false; bool strip=false; bool preserve=true; int level=2; int quality=80;};
+struct Options {
+    bool lossy=false, stripPng=false, stripJpeg=false, preserve=true;
+    bool oxipng=true,pngquant=true,jpegoptim=true,jpegtran=true,gifsicle=true,svgm=true;
+    int level=2,pngQuality=80,jpegQuality=80,theme=0;
+    fs::path tools;
+};
 struct Result {
     std::uintmax_t before=0,after=0;
     std::wstring message;

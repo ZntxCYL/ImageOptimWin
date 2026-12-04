@@ -1,0 +1,3 @@
+#pragma once
+inline constexpr char PinnedPublicKey[] = R"PEM(@UPDATE_PUBLIC_KEY@)PEM";
+inline constexpr char UpdateRepository[] = "@UPDATE_REPOSITORY@";

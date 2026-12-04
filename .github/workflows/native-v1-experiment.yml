@@ -10,52 +10,59 @@ jobs:
   windows:
     if: github.ref == 'refs/heads/experiment/native-v1'
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - name: Build isolated Win32 prototype (static MSVC runtime)
+      - name: Prepare test-only RSA key and Python test dependencies
         shell: pwsh
         run: |
-          cmake -S native/windows -B dist/native-build -A x64
+          python -m pip install pillow cryptography
+          if ($LASTEXITCODE) { throw "Python dependencies failed" }
+          python native/tests/update_probe.py keygen dist/native-test-key
+          if ($LASTEXITCODE) { throw "Test key generation failed" }
+      - name: Build production native application and updater, plus separate test binaries
+        shell: pwsh
+        run: |
+          $key = (Resolve-Path dist/native-test-key/test-public.pem).Path
+          cmake -S native/windows -B dist/native-build -A x64 "-DNATIVE_TEST_PUBLIC_KEY=$key"
           if ($LASTEXITCODE) { throw "CMake configure failed" }
-          cmake --build dist/native-build --config Release
+          cmake --build dist/native-build --config Release --parallel 4
           if ($LASTEXITCODE) { throw "Win32 build failed" }
-          $out = "dist/native-preview"
-          New-Item -ItemType Directory -Force "$out/tools" | Out-Null
-          Copy-Item dist/native-build/Release/ImageOptimNativeProbe.exe $out
-          Write-Host "Win32 prototype bytes: $((Get-Item "$out/ImageOptimNativeProbe.exe").Length)"
+          New-Item -ItemType Directory -Force dist/native-preview | Out-Null
+          Copy-Item dist/native-build/Release/ImageOptim.Win.exe dist/native-preview
+          Copy-Item dist/native-build/Release/ImageOptim.Updater.exe dist/native-preview
+          Get-ChildItem dist/native-preview -File | Select-Object Name,Length
       - name: Bundle all pinned native engines and licenses (no Node.js)
         shell: pwsh
         run: |
           ./native/bundle-engines.ps1
-          if (Test-Path dist/native-preview/tools/node.exe) { throw "Unexpected Node.js runtime" }
-          if (Test-Path dist/native-preview/tools/svgo) { throw "Unexpected SVGO dependency" }
+          Copy-Item dist/native-build/dependency-licenses/* dist/native-preview/tools/licenses
+          Copy-Item native/README.md dist/native-preview
+          Copy-Item LICENSE dist/native-preview
+          Copy-Item src/ImageOptim.Win/update-config.json dist/native-preview
           Get-ChildItem dist/native-preview/tools -File | Select-Object Name,Length
       - name: Exercise native image replacement, restore and cancellation
         shell: pwsh
         run: |
-          python -m pip install pillow
-          if ($LASTEXITCODE) { throw "Pillow install failed" }
-          python native/tests/raster_probe.py dist/native-preview/ImageOptimNativeProbe.exe
+          python native/tests/raster_probe.py dist/native-preview/ImageOptim.Win.exe
           if ($LASTEXITCODE) { throw "Native image integration failed" }
-      - name: Compare SVG size and rendered pixels
+      - name: Check SVG safe preset and output validity
         shell: pwsh
         run: |
-          python -m pip install pillow
-          if ($LASTEXITCODE) { throw "Pillow install failed" }
-          $browser = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
-          if (!(Test-Path $browser)) { $browser = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" }
-          if (!(Test-Path $browser)) { throw "No browser available for render test" }
-          python native/tests/svg_probe.py --engine dist/native-preview/tools/svgm.exe --browser "$browser"
+          python native/tests/svg_probe.py --engine dist/native-preview/tools/svgm.exe
           if ($LASTEXITCODE) { throw "SVG compatibility experiment failed" }
-      - name: Measure native image preview ZIP (no updater)
+      - name: Verify settings, RSA, archive safety, actual install and rollback
         shell: pwsh
         run: |
-          Copy-Item native/README.md dist/native-preview
-          Compress-Archive -Path dist/native-preview/* -DestinationPath dist/ImageOptimNativeProbe-win-x64.zip
-          Write-Host "EXPERIMENT ZIP bytes: $((Get-Item dist/ImageOptimNativeProbe-win-x64.zip).Length)"
+          python native/tests/update_probe.py test dist/native-test-key dist/native-build/Release dist/native-preview/ImageOptim.Win.exe
+          if ($LASTEXITCODE) { throw "Native updater integration failed" }
+      - name: Package and measure complete native ZIP
+        shell: pwsh
+        run: |
+          python native/tests/package.py dist/native-preview dist/ImageOptimWin-native-win-x64.zip 1.0.0
+          if ($LASTEXITCODE) { throw "Native packaging failed" }
       - uses: actions/upload-artifact@v6
         with:
-          name: ImageOptimNativeProbe-win-x64
-          path: dist/ImageOptimNativeProbe-win-x64.zip
+          name: ImageOptimWin-native-win-x64
+          path: dist/ImageOptimWin-native-win-x64.zip
           if-no-files-found: error

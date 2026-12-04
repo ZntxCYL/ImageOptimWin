@@ -1,17 +1,23 @@
-# ImageOptimWin v1 原生架构实验（非正式版）
+# ImageOptimWin v1.0.0 原生验证版
 
-采用 C++20 / Win32、CMake、MSVC /MT，沿用应用图标。PNG/JPEG/GIF/SVG 默认无损，SVGM 0.4.0 safe，无 .NET / Node.js。保守地默认保留栅格图片元数据；有损压缩从菜单手动启用（质量 80）。已接入后台批处理、停止、清除、再优化、选中项恢复。图片路径使用 Unicode。
+Windows 10/11 x64，C++20 / Win32、CMake、MSVC /MT。完整 PNG、JPEG、GIF、SVG 压缩工具链，SVG 使用 SVGM 0.4.0 safe；无需 .NET、Node.js 或 npm。保留旧版应用图标和中文界面。
 
-每个引擎只处理临时副本；候选经过 XML 或 WIC 格式、尺寸/帧数检查，再择小。替换前检查文件身份、大小与时间；同卷 ReplaceFile 创建原图备份。实验版把隐藏备份留在原图目录，即使清除记录或退出也不会删除，避免实验版本造成不可逆损失。取消当前引擎通过 Windows Job Object 终止子进程树。恢复前需要确认；不要直接用于不可替代的素材。文件检查与替换之间仍有极短的并发修改窗口，检查不是完整像素验证。
+## 使用
 
-尚未完成：正式界面/主题、细化引擎设置与持久化、设置迁移、目录递归、多任务并行、签名双源自动更新与跨架构回滚。当前一次处理一个图片，不能作为 v0.9.6 的自动升级包。
+将 ZIP 完整解压至单独的应用目录，运行 ImageOptim.Win.exe。拖入图片、文件夹或点击“+”选择多个图片，程序自动在后台依次优化。底部可停止任务、清除记录、重新优化或恢复原图。右键支持显示所在目录、重新优化选中记录、恢复和移除。通过右下角菜单调整引擎、独立 PNG/JPEG 画质、元数据处理、优化强度、时间戳和主题。设置沿用 %LOCALAPPDATA%\ImageOptimWin\settings.json；旧版设置可继承。默认无损并保留栅格元数据。
 
-Windows 构建（CMake + MSVC）：
+压缩工具只处理临时输入副本。候选通过 XML 或 WIC 格式、尺寸/帧数检查且体积更小才替换。替换前检查文件身份、大小及时间，并使用 ReplaceFileW 建立同卷备份。当前验证版有意将隐藏原图备份留在图片目录，清除记录或退出不删除备份；恢复前会要求确认。取消通过 Job Object 终止当前引擎进程树。有限格式检查不等于完整像素/颜色/动画语义验证；请使用备份素材验证。
+
+## 更新协议
+
+启动时与手动菜单并发检查 GitHub/CNB。原生发布包使用 ImageOptimWin-native-win-x64.zip、native-update-manifest.json、native-update-manifest.sig，沿用原仓库及原 RSA 公钥。下载后校验 SHA-256/长度，独立原生更新器重新验签，严格检查 ZIP 路径及组件、等待旧程序退出、备份旧目录并切换，新程序启动失败则尝试回滚。原生安装目录应单独存放应用，不混入个人文件。旧 WPF 更新器要求 Node.js/SVGO 组件，因此不能直接给它下发精简原生包；旧版的兼容过渡包和正式发布需单独验证。
+
+## 构建与测试
 
     cmake -S native/windows -B dist/native-build -A x64
     cmake --build dist/native-build --config Release
     ./native/bundle-engines.ps1
 
-将 Release 下的 ImageOptimNativeProbe.exe 复制到 dist/native-preview，与 tools 同目录。测试使用合成样例，CI 包含原生压缩/恢复/取消与 SVG 像素比较。有限样例不保证任意文件的语义、颜色管理、动画、字体及嵌入场景一致性。
+构建依赖 nlohmann/json 3.12.0 和 miniz 3.1.2（固定提交/校验值，静态编译，许可证随包）。GitHub Actions 构建、打包、执行四种格式的合成样例回归、RSA 篡改检查、ZIP 路径安全、实际目录切换/回滚及设置往返测试；更新测试使用独立临时密钥，不包含生产签名私钥。
 
-只在 experiment/native-v1 分支生成 CI Artifacts，不创建正式 Release，不同步 CNB，不影响 main/latest。
+当前在 experiment/native-v1 分支生成验证包，未经实机界面与迁移验收，不作为现有用户的正式自动更新。无 Node.js 的轻量包与 WPF 迁移包须保持独立。
