@@ -21,6 +21,8 @@ ARCHIVE = "ImageOptimWin-native-win-x64.zip"
 MANIFEST = "native-update-manifest.json"
 SIG = "native-update-manifest.sig"
 REPO = "ZntxCYL/ImageOptimWin"
+VERSION=(Path(__file__).resolve().parents[1]/"VERSION").read_text().strip()
+parts=VERSION.split("."); NEXT=".".join(parts[:2]+[str(int(parts[2])+1)])
 TOOLS = ["oxipng", "pngquant", "jpegoptim", "jpegtran", "gifsicle", "svgm"]
 
 def keygen(root):
@@ -41,7 +43,7 @@ def run(exe, *args, success=True):
 def marker(version):
     return json.dumps({"repository": REPO, "version": version, "architecture": "native-win-x64"})
 
-def fixture(key, out, stub, driver, *, unhealthy=False, unsafe=None, version="1.0.1"):
+def fixture(key, out, stub, driver, *, unhealthy=False, unsafe=None, version=NEXT):
     out.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out / ARCHIVE, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(stub, "ImageOptim.Win.exe")
@@ -64,7 +66,7 @@ def original(path, stub, driver):
     path.mkdir()
     shutil.copyfile(stub, path / "ImageOptim.Win.exe")
     shutil.copyfile(driver, path / "ImageOptim.Updater.exe")
-    (path / "native-build.json").write_text(marker("1.0.0"), encoding="utf-8")
+    (path / "native-build.json").write_text(marker(VERSION), encoding="utf-8")
     (path / "tools").mkdir()
     for engine in TOOLS:
         (path / "tools" / (engine+".exe")).write_bytes(b"test-only old component")
@@ -82,7 +84,7 @@ def tests(root, build, app):
         print("RSA signed manifest accepted", flush=True)
         m = out/MANIFEST
         original_manifest = m.read_bytes()
-        m.write_bytes(original_manifest.replace(b"1.0.1", b"1.0.2"))
+        m.write_bytes(original_manifest.replace(b"ZntxCYL", b"ZntxCYX"))
         run(driver, "verify", m, out/SIG, success=False)
         m.write_bytes(original_manifest)
         sig = out/SIG
@@ -121,7 +123,7 @@ def tests(root, build, app):
                 run(copied,"install",install,work,parent.pid,uuid.uuid4().hex,success=not unhealthy)
                 parent.wait(timeout=10)
                 actual=json.loads((install/"native-build.json").read_text(encoding="utf-8"))["version"]
-                assert actual==("1.0.0" if unhealthy else "1.0.1"), actual
+                assert actual==(VERSION if unhealthy else NEXT), actual
                 if not unhealthy: assert len(list(t.glob("old-ok.backup-*")))==1
                 print("Startup failure rollback PASS" if unhealthy else "Signed directory swap and health confirmation PASS",flush=True)
             finally:

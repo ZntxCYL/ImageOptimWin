@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "version.h"
 #include <filesystem>
 #include <vector>
 #include <string>
@@ -9,7 +10,7 @@
 namespace nativeupdate {
 namespace fs=std::filesystem;
 using Bytes=std::vector<unsigned char>;
-inline constexpr char CurrentVersion[]="1.0.0";
+inline constexpr char CurrentVersion[]=NATIVE_VERSION_A;
 inline constexpr wchar_t NativeArchive[]=L"ImageOptimWin-native-win-x64.zip";
 struct Release {
     std::string version,sha;

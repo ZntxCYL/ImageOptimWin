@@ -1,0 +1,3 @@
+#pragma once
+#define NATIVE_VERSION_A "@PROJECT_VERSION@"
+#define NATIVE_VERSION_W L"@PROJECT_VERSION@"

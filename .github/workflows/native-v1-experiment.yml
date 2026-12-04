@@ -1,14 +1,14 @@
-name: Native v1 image experiment (no release)
+name: Native Windows build and signed release
 on:
   push:
-    branches: [experiment/native-v1]
-    paths: ['native/**', '.github/workflows/native-v1-experiment.yml']
+    branches: [experiment/native-v1, main]
+    tags: ["v[1-9]*"]
+    paths: ['native/**', '.github/workflows/native-v1-experiment.yml', 'src/ImageOptim.Win/update-config.json', 'src/ImageOptim.Win/Assets/AppIcon.ico']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   windows:
-    if: github.ref == 'refs/heads/experiment/native-v1'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -16,10 +16,16 @@ jobs:
       - name: Prepare test-only RSA key and Python test dependencies
         shell: pwsh
         run: |
-          python -m pip install pillow cryptography
+          python -m pip install pillow cryptography psutil
           if ($LASTEXITCODE) { throw "Python dependencies failed" }
           python native/tests/update_probe.py keygen dist/native-test-key
           if ($LASTEXITCODE) { throw "Test key generation failed" }
+      - name: Validate native version and release tag
+        shell: pwsh
+        run: |
+          $version = (Get-Content native/VERSION -Raw).Trim()
+          if ($version -notmatch '^[1-9][0-9]*\.[0-9]+\.[0-9]+$') { throw "Invalid native version" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") { throw "Tag/version mismatch" }
       - name: Build production native application and updater, plus separate test binaries
         shell: pwsh
         run: |
@@ -59,10 +65,119 @@ jobs:
       - name: Package and measure complete native ZIP
         shell: pwsh
         run: |
-          python native/tests/package.py dist/native-preview dist/ImageOptimWin-native-win-x64.zip 1.0.0
+          python native/tests/package.py dist/native-preview dist/ImageOptimWin-native-win-x64.zip ((Get-Content native/VERSION -Raw).Trim())
           if ($LASTEXITCODE) { throw "Native packaging failed" }
+      - name: Retrieve and verify original signed v0.9.6 transition input
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force dist/legacy-base | Out-Null
+          gh release download v0.9.6 --repo ZntxCYL/ImageOptimWin --dir dist/legacy-base --pattern ImageOptimWin-win-x64-Bundled.zip --pattern update-manifest.json --pattern update-manifest.sig
+          if ($LASTEXITCODE) { throw "Original signed release download failed" }
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/nodejs/node/v22.16.0/LICENSE" -OutFile dist/legacy-base/node-LICENSE.txt
+          python native/release_tools.py transition --directory dist --old-dir dist/legacy-base --node-license dist/legacy-base/node-LICENSE.txt
+          if ($LASTEXITCODE) { throw "Legacy migration package failed" }
+      - name: Exercise real v0.9.6 updater and native application startup
+        shell: pwsh
+        run: |
+          python native/release_tools.py test-migration --directory dist --old-dir dist/legacy-base --stub dist/native-build/Release/NativeHealthStub.exe
+          if ($LASTEXITCODE) { throw "Real legacy updater migration failed" }
+      - name: Exercise both release manifests with a disposable signing key
+        shell: pwsh
+        run: |
+          @{ repository = "ZntxCYL/ImageOptimWin"; publicKeyPem = (Get-Content dist/native-test-key/test-public.pem -Raw) } | ConvertTo-Json | Set-Content -Encoding utf8 dist/native-test-key/test-config.json
+          python native/release_tools.py sign --directory dist --private-key dist/native-test-key/test-private.pem --config dist/native-test-key/test-config.json
+          if ($LASTEXITCODE) { throw "Dual archive signing regression failed" }
+          Remove-Item dist/native-update-manifest.json,dist/native-update-manifest.sig,dist/update-manifest.json,dist/update-manifest.sig
       - uses: actions/upload-artifact@v6
         with:
           name: ImageOptimWin-native-win-x64
           path: dist/ImageOptimWin-native-win-x64.zip
           if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ImageOptimWin-legacy-transition
+          path: dist/ImageOptimWin-win-x64-Bundled.zip
+          if-no-files-found: error
+  sign:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: ImageOptimWin-native-win-x64
+          path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          name: ImageOptimWin-legacy-transition
+          path: dist
+      - name: Sign both verified archives with existing production RSA key
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.IMAGEOPTIM_UPDATE_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$(cat native/VERSION)"
+          test -n "$UPDATE_PRIVATE_KEY"
+          python -m pip install cryptography
+          umask 077
+          key_file="$(mktemp)"
+          trap 'rm -f -- "$key_file"' EXIT
+          printf '%s\n' "$UPDATE_PRIVATE_KEY" > "$key_file"
+          python native/release_tools.py sign --directory dist --private-key "$key_file"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-signed-manifests
+          path: |
+            dist/native-update-manifest.json
+            dist/native-update-manifest.sig
+            dist/update-manifest.json
+            dist/update-manifest.sig
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: sign
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          name: ImageOptimWin-native-win-x64
+          path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          name: ImageOptimWin-legacy-transition
+          path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          name: native-signed-manifests
+          path: dist
+      - name: Verify all six assets and publish stable tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$(cat native/VERSION)"
+          git merge-base --is-ancestor HEAD origin/main
+          python -m pip install cryptography
+          python native/release_tools.py verify --directory dist
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite" >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/ImageOptimWin-native-win-x64.zip#Windows x64 native offline package (recommended)" \
+            "dist/ImageOptimWin-win-x64-Bundled.zip#Legacy v0.9.x automatic update transition package" \
+            dist/native-update-manifest.json dist/native-update-manifest.sig \
+            dist/update-manifest.json dist/update-manifest.sig \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "ImageOptimWin $GITHUB_REF_NAME" \
+            --notes-file native/RELEASE_NOTES.md

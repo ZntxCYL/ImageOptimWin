@@ -1,4 +1,4 @@
-# Native experiment only; does not change the stable WPF engine bundle.
+# Native Windows x64 engine bundle; independent of the legacy WPF build.
 # Build-time network access is required ONCE. The resulting ZIP works offline.
 # Only Windows x64 is supported by this pinned engine manifest.
 [CmdletBinding()]

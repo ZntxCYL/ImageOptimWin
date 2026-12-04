@@ -40,7 +40,7 @@ Options options;
 struct Entry{fs::path path;Result result;std::wstring status=L"等待处理";};
 std::vector<Entry> entries;
 struct Notice{size_t index;Result result;};
-constexpr wchar_t Title[]=L"ImageOptimWin - v1.0.0 原生实验版";
+constexpr wchar_t Title[]=L"ImageOptimWin - v" NATIVE_VERSION_W;
 std::wstring size_text(std::uintmax_t bytes){
     std::wostringstream s;
     if(bytes>=1048576)s<<std::fixed<<std::setprecision(2)<<bytes/1048576.0<<L" MB";
@@ -189,7 +189,8 @@ void apply_theme(HWND w){
     InvalidateRect(w,nullptr,TRUE);InvalidateRect(list,nullptr,TRUE);
 }
 void check_updates(HWND w,bool silent){
-    if(running||updating)return;
+    if(running)return;
+    if(updating){if(!silent&&updateSilent){updateSilent=false;footer();}return;}
     if(updateWorker.joinable())updateWorker.join();
     updating=true;updateSilent=silent;updateCancel=false;footer();
     updateWorker=std::thread([w]{
@@ -222,7 +223,7 @@ void menu(HWND w){
     RECT r{};GetWindowRect(more,&r);auto cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTALIGN,r.right,r.top,0,w,nullptr);DestroyMenu(m);
     if(cmd==Preferences){if(nativeopt::edit_settings(w,options))apply_theme(w);}
     else if(cmd==CheckUpdate)check_updates(w,false);
-    else if(cmd==About)MessageBoxW(w,L"ImageOptimWin 1.0.0 原生实验版\nC++ / Win32 · 无 .NET / Node.js\nGitHub + 腾讯 CNB · RSA / SHA-256",Title,MB_OK);
+    else if(cmd==About)MessageBoxW(w,L"ImageOptimWin " NATIVE_VERSION_W L"\nC++ / Win32 · 无 .NET / Node.js\nGitHub + 腾讯 CNB · RSA / SHA-256",Title,MB_OK);
 }
 void list_menu(HWND w,POINT at){
     if(running||blocking_update())return;

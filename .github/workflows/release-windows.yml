@@ -3,7 +3,7 @@ name: Signed Windows release
 on:
   push:
     tags:
-      - 'v*'
+      - 'v0.*'
   workflow_dispatch:
 
 # Only the tag-publish job is allowed to create a GitHub Release.

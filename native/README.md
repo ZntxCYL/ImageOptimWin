@@ -1,4 +1,4 @@
-# ImageOptimWin v1.0.0 原生验证版
+# ImageOptimWin · 原生版
 
 Windows 10/11 x64，C++20 / Win32、CMake、MSVC /MT。完整 PNG、JPEG、GIF、SVG 压缩工具链，SVG 使用 SVGM 0.4.0 safe；无需 .NET、Node.js 或 npm。保留旧版应用图标和中文界面。
 
@@ -10,7 +10,7 @@ Windows 10/11 x64，C++20 / Win32、CMake、MSVC /MT。完整 PNG、JPEG、GIF�
 
 ## 更新协议
 
-启动时与手动菜单并发检查 GitHub/CNB。原生发布包使用 ImageOptimWin-native-win-x64.zip、native-update-manifest.json、native-update-manifest.sig，沿用原仓库及原 RSA 公钥。下载后校验 SHA-256/长度，独立原生更新器重新验签，严格检查 ZIP 路径及组件、等待旧程序退出、备份旧目录并切换，新程序启动失败则尝试回滚。原生安装目录应单独存放应用，不混入个人文件。旧 WPF 更新器要求 Node.js/SVGO 组件，因此不能直接给它下发精简原生包；旧版的兼容过渡包和正式发布需单独验证。
+启动时与手动菜单并发检查 GitHub/CNB。原生发布包使用 ImageOptimWin-native-win-x64.zip、native-update-manifest.json、native-update-manifest.sig，沿用原仓库及原 RSA 公钥。下载后校验 SHA-256/长度，独立原生更新器重新验签，严格检查 ZIP 路径及组件、等待旧程序退出、备份旧目录并切换，新程序启动失败则尝试回滚。原生安装目录应单独存放应用，不混入个人文件。旧 WPF 更新器要求 Node.js/SVGO 组件，因此不能直接给它下发精简原生包；旧版通过单独的兼容过渡包完成升级；其中保留真实的旧版 Node/SVGO 文件，但原生程序不会运行它们。后续原生更新使用轻量包。
 
 ## 构建与测试
 
@@ -20,4 +20,4 @@ Windows 10/11 x64，C++20 / Win32、CMake、MSVC /MT。完整 PNG、JPEG、GIF�
 
 构建依赖 nlohmann/json 3.12.0 和 miniz 3.1.2（固定提交/校验值，静态编译，许可证随包）。GitHub Actions 构建、打包、执行四种格式的合成样例回归、RSA 篡改检查、ZIP 路径安全、实际目录切换/回滚及设置往返测试；更新测试使用独立临时密钥，不包含生产签名私钥。
 
-当前在 experiment/native-v1 分支生成验证包，未经实机界面与迁移验收，不作为现有用户的正式自动更新。无 Node.js 的轻量包与 WPF 迁移包须保持独立。
+Windows CI 测试产物不等于签名正式 Release；正式发布同时生成轻量原生包和旧版兼容迁移包，并用原 RSA 密钥分别签名。新安装请使用轻量包。
