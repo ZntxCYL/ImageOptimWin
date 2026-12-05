@@ -29,8 +29,11 @@ OLD_SHA="79027b54064106e3dbdd836436f40e6698527a620f2dc05263360d2a3c6b2c08"
 OLD_SIZE=132847844
 SPECS=((NATIVE,"native-update-manifest.json","native-update-manifest.sig"),
        (LEGACY,"update-manifest.json","update-manifest.sig"))
-REQUIRED={"ImageOptim.Win.exe","ImageOptim.Updater.exe","native-build.json","update-config.json",
-          *("tools/"+name+".exe" for name in ("oxipng","pngquant","jpegoptim","jpegtran","gifsicle","svgm"))}
+EXECUTABLES={"ImageOptim.Win.exe","ImageOptim.Updater.exe",
+             *("tools/"+name+".exe" for name in ("oxipng","pngquant","jpegoptim","jpegtran","cjpeg","djpeg","gifsicle","svgm"))}
+REQUIRED=EXECUTABLES|{"native-build.json","update-config.json"}
+NATIVE_LIMIT=10*1024*1024
+LEGACY_LIMIT=40*1024*1024
 def require(v,msg):
     if not v: raise RuntimeError(msg)
 def public_key(config=CONFIG):
@@ -52,22 +55,28 @@ def verify_old(directory):
         require({"ImageOptim.Win.exe","ImageOptim.Updater.exe","tools/node.exe","tools/svgo/node_modules/svgo/bin/svgo"}<=set(f.namelist()),"Old bundle incomplete")
     return z
 def validate(path,legacy=False):
+    limit=LEGACY_LIMIT if legacy else NATIVE_LIMIT
+    require(path.stat().st_size<limit,"Transition size target exceeded" if legacy else "Native size target exceeded")
     with zipfile.ZipFile(path) as z:
         names=set(z.namelist())
-        require(len(names)==len(z.infolist()) and z.testzip() is None,"Invalid ZIP")
+        folded={n.casefold() for n in names}
+        require(len(folded)==len(z.infolist()) and z.testzip() is None,"Invalid ZIP")
         require(REQUIRED<=names,"Missing native components")
+        allowed_exes=EXECUTABLES|({"tools/node.exe"} if legacy else set())
+        require({n for n in names if n.casefold().endswith(".exe")}==allowed_exes,"Unexpected executable in release")
+        require(not any(n.casefold().endswith((".pem",".key",".pfx",".p12")) for n in names),"Unexpected key material")
         marker=json.loads(z.read("native-build.json"))
         require(marker=={"repository":REPO,"architecture":"native-win-x64","version":VERSION},"Native version marker mismatch")
         require(json.loads(z.read("update-config.json"))==json.loads(CONFIG.read_text(encoding="utf-8")),"Wrong update trust anchor")
-        for exe in ("ImageOptim.Win.exe","ImageOptim.Updater.exe"):
-            require(z.read(exe)[:2]==b"MZ",f"Invalid Windows PE: {exe}")
-        forbidden={"coreclr.dll","hostfxr.dll","hostpolicy.dll","System.Private.CoreLib.dll"}
-        require(not any(Path(n).name in forbidden for n in names),"Unexpected .NET runtime")
+        for exe in allowed_exes:
+            with z.open(exe) as f:
+                require(f.read(2)==b"MZ",f"Invalid Windows PE: {exe}")
+        forbidden={"coreclr.dll","hostfxr.dll","hostpolicy.dll","system.private.corelib.dll"}
+        require(not any(n.rsplit("/",1)[-1] in forbidden for n in folded),"Unexpected .NET runtime")
         if legacy:
             require({"tools/node.exe","tools/svgo/node_modules/svgo/bin/svgo"}<=names,"Transition runtime missing")
         else:
-            require("tools/node.exe" not in names and not any(n.startswith("tools/svgo/") for n in names),"Unexpected Node runtime")
-            require(path.stat().st_size<10*1024*1024,"Native size target exceeded")
+            require(not any(n.startswith("tools/svgo/") for n in folded),"Unexpected Node runtime")
 def transition(directory,old_dir,node_license):
     old=verify_old(old_dir)
     native=directory/NATIVE;validate(native)

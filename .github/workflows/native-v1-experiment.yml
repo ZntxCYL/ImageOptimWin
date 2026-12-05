@@ -67,6 +67,11 @@ jobs:
         run: |
           python native/tests/package.py dist/native-preview dist/ImageOptimWin-native-win-x64.zip ((Get-Content native/VERSION -Raw).Trim())
           if ($LASTEXITCODE) { throw "Native packaging failed" }
+      - name: Reject incomplete, oversized or contaminated release bundles
+        shell: pwsh
+        run: |
+          python native/tests/release_probe.py
+          if ($LASTEXITCODE) { throw "Release gate regression failed" }
       - name: Retrieve and verify original signed v0.9.6 transition input
         shell: pwsh
         env:
