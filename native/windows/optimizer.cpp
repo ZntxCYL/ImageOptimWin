@@ -44,6 +44,20 @@ struct TempDir {
     TempDir(){p=fs::temp_directory_path()/L"ImageOptimWinNative"/guid(); if(!fs::create_directories(p))throw std::runtime_error("Temp directory failed");}
     ~TempDir(){std::error_code ec;fs::remove_all(p,ec);}
 };
+// Unique process-owned session directory. An abnormal exit leaves recovery copies.
+struct SessionBackups {
+    fs::path p;
+    const fs::path& directory(){
+        if(p.empty()){
+            auto candidate=fs::temp_directory_path()/L"ImageOptimWin"/guid();
+            if(!fs::create_directories(candidate))throw std::runtime_error("Session backup directory failed");
+            p=std::move(candidate);
+        }
+        return p;
+    }
+    ~SessionBackups(){if(!p.empty()){std::error_code ec;fs::remove_all(p,ec);}}
+};
+SessionBackups sessionBackups;
 struct Stage {
     fs::path p;
     explicit Stage(const fs::path& f):p(f.parent_path()/(L".imageoptim-stage-"+guid()+f.extension().wstring())){}
@@ -172,7 +186,7 @@ fs::path tools_directory(){
     return fs::path(std::wstring(s.data(),n)).parent_path()/L"tools";
 }
 bool supported(const fs::path& p){auto e=ext(p);auto name=p.filename().wstring();if(name.starts_with(L".imageoptim-backup-")||name.starts_with(L".imageoptim-stage-"))return false;return e==L".png"||e==L".jpg"||e==L".jpeg"||e==L".gif"||e==L".svg";}
-Result optimize(const fs::path& source,const Options& options,std::atomic_bool& stop,bool commit,const fs::path& priorBackup){
+Result optimize(const fs::path& source,const Options& options,std::atomic_bool& stop,bool commit,const fs::path& priorBackup,const fs::path& backupDirectory){
     Result r;r.backup=priorBackup;
     try{
         CoScope co;
@@ -213,19 +227,34 @@ Result optimize(const fs::path& source,const Options& options,std::atomic_bool& 
         if(!original.same(Snapshot(src)))throw std::runtime_error("Input changed");
         Stage stage(src);fs::copy_file(best,stage.p);
         if(stop.load()){r.cancelled=true;r.after=r.before;r.message=L"已停止";return r;}
-        // Keep the previous session backup when reoptimizing; otherwise ask
-        // ReplaceFileW to create a same-volume backup of the exact replaced file.
+        auto dir=backupDirectory.empty()?sessionBackups.directory():backupDirectory;
+        if(!fs::is_directory(dir))throw std::runtime_error("Invalid session backup directory");
+        auto destination=dir/(guid()+src.extension().wstring());
+        // ReplaceFileW needs a same-volume rollback file. Retain it on failure.
         auto fresh=src.parent_path()/(L".imageoptim-backup-"+guid()+src.extension().wstring());
         if(!original.same(Snapshot(src)))throw std::runtime_error("Input changed before replacement");
         if(stop.load()){r.cancelled=true;r.after=r.before;r.message=L"已停止";return r;}
         if(!ReplaceFileW(src.c_str(),stage.p.c_str(),fresh.c_str(),0,nullptr,nullptr)){
-            // ReplaceFileW has partial-failure states. Never delete the backup.
-            std::error_code ec;if(fs::exists(fresh,ec)&&priorBackup.empty())r.backup=fresh;
-            throw std::runtime_error("ReplaceFile failed; backup retained if created");
+            std::error_code ec;
+            if(fs::exists(fresh,ec)&&priorBackup.empty())r.backup=fresh;
+            throw std::runtime_error("ReplaceFile failed; emergency backup retained if created");
         }
-        if(priorBackup.empty()||!fs::is_regular_file(priorBackup))r.backup=fresh;
-        else{std::error_code ec;fs::remove(fresh,ec);if(ec)r.message+=L"（额外备份保留）";}
-        if(!r.backup.empty()){auto attr=GetFileAttributesW(r.backup.c_str());if(attr!=INVALID_FILE_ATTRIBUTES)SetFileAttributesW(r.backup.c_str(),attr|FILE_ATTRIBUTE_HIDDEN);}
+        std::error_code ec;
+        if(!priorBackup.empty()&&fs::is_regular_file(priorBackup,ec)){
+            ec.clear();fs::remove(fresh,ec);
+            if(ec)r.message+=L"（额外应急备份保留）";
+        }else{
+            ec.clear();
+            // Copy the exact displaced original; works across volumes.
+            if(fs::copy_file(fresh,destination,ec)&&!ec){
+                r.backup=destination;
+                ec.clear();fs::remove(fresh,ec);
+                if(ec)r.message+=L"（额外应急备份保留）";
+            }else{
+                r.backup=fresh;
+                r.message+=L"（临时目录写入失败，应急备份保留）";
+            }
+        }
         if(options.preserve)timestamps(src,original);
         r.changed=true;r.success=true;return r;
     }catch(const std::exception& ex){

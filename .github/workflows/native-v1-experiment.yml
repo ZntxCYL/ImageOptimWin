@@ -1,7 +1,7 @@
 name: Native Windows build and signed release
 on:
   push:
-    branches: [experiment/native-v1, fix/native-ui-parity, main]
+    branches: [experiment/native-v1, fix/native-ui-parity, fix/native-window-backups, main]
     tags: ["v[1-9]*"]
     paths: ['native/**', '.github/workflows/native-v1-experiment.yml', 'src/ImageOptim.Win/update-config.json', 'src/ImageOptim.Win/Assets/AppIcon.ico']
   workflow_dispatch:

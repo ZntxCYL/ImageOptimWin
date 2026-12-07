@@ -10,8 +10,8 @@ from PIL import Image, ImageDraw, ImageSequence
 
 app = Path(sys.argv[1]).resolve(strict=True)
 def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
-def invoke(mode, *paths, expected=0):
-    proc = subprocess.run([str(app), mode, *(str(p) for p in paths)], timeout=120)
+def invoke(mode, *paths, expected=0, env=None):
+    proc = subprocess.run([str(app), mode, *(str(p) for p in paths)], timeout=120, env=env)
     assert proc.returncode == expected, (mode, paths, proc.returncode, expected)
 def pixels(path):
     with Image.open(path) as im:
@@ -22,6 +22,10 @@ def pixels(path):
 
 with tempfile.TemporaryDirectory(prefix="native-image-test-") as d:
     root=Path(d)
+    backup_dir=root/'session-backups'; backup_dir.mkdir()
+    temp_dir=root/'session-temp'; temp_dir.mkdir()
+    session_env={**os.environ,'TEMP':str(temp_dir),'TMP':str(temp_dir)}
+    legacy=root/'.imageoptim-backup-legacy.png'; legacy.write_bytes(b'legacy recovery fixture')
     # Unicode/space paths and compressible, non-optimized source images.
     png=root/"测试 原图.png"
     im=Image.new("RGBA",(128,128),(0,0,0,0))
@@ -49,8 +53,9 @@ with tempfile.TemporaryDirectory(prefix="native-image-test-") as d:
     for path in (png,jpg,gif,svg):
         before=sha(path); old_size=path.stat().st_size
         old_pixels=None if path.suffix==".svg" else pixels(path)
-        invoke("--commit-only-test",path)
-        backups=list(root.glob(".imageoptim-backup-*"+path.suffix))
+        invoke("--commit-only-test",path,backup_dir)
+        assert set(root.glob(".imageoptim-backup-*"))=={legacy}, "new source-directory backup leaked"
+        backups=list(backup_dir.glob("*"+path.suffix))
         assert len(backups)==1, backups
         backup=backups[0]
         assert sha(backup)==before
@@ -61,6 +66,12 @@ with tempfile.TemporaryDirectory(prefix="native-image-test-") as d:
         invoke("--restore-test",path,backup)
         assert sha(path)==before and not backup.exists()
         print(f"replace + exact restore PASS {path.suffix}: {old_size} -> {new_size} bytes",flush=True)
+    before=sha(png)
+    invoke("--session-backup-test",png,env=session_env)
+    assert sha(png)!=before
+    assert not list((temp_dir/"ImageOptimWin").glob("*")), "session backups not cleaned"
+    assert set(root.glob(".imageoptim-backup-*"))=={legacy} and legacy.read_bytes()==b"legacy recovery fixture"
+    print("Session backup cleanup and legacy recovery preservation PASS",flush=True)
     invoke("--lossy-test",png)
     bad=root/"invalid.png"
     bad.write_bytes(b"not a png")

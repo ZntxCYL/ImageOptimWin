@@ -90,13 +90,16 @@ void layout(HWND w){
     if(!list)return;
     RECT r{};GetClientRect(w,&r);int width=r.right,height=r.bottom;
     auto p=[&](int n){return nativeui::px(w,n);};
-    MoveWindow(list,p(1),p(56),std::max(1,width-p(2)),std::max(1,height-p(96)),TRUE);
+    MoveWindow(list,p(1),p(58),std::max(1,width-p(2)),std::max(1,height-p(98)),TRUE);
     RECT client{};GetClientRect(list,&client);int listWidth=client.right;
     ListView_SetColumnWidth(list,0,p(38));
     ListView_SetColumnWidth(list,1,std::max(p(80),listWidth-p(38)-p(126)-p(90)));
     ListView_SetColumnWidth(list,2,p(126));ListView_SetColumnWidth(list,3,p(90));
-    MoveWindow(closeBtn,p(11),p(9),p(13),p(13),TRUE);MoveWindow(minBtn,p(31),p(9),p(13),p(13),TRUE);MoveWindow(maxBtn,p(51),p(9),p(13),p(13),TRUE);
-    MoveWindow(check,width-p(102),p(3),p(65),p(23),TRUE);MoveWindow(prefs,width-p(37),p(3),p(28),p(23),TRUE);
+    MoveWindow(closeBtn,width-p(47),p(1),p(46),p(30),TRUE);
+    MoveWindow(maxBtn,width-p(93),p(1),p(46),p(30),TRUE);
+    MoveWindow(minBtn,width-p(139),p(1),p(46),p(30),TRUE);
+    MoveWindow(prefs,width-p(177),p(3),p(32),p(26),TRUE);
+    MoveWindow(check,width-p(209),p(3),p(32),p(26),TRUE);
     MoveWindow(add,p(10),height-p(33),p(27),p(26),TRUE);
     MoveWindow(again,width-p(94),height-p(33),p(84),p(26),TRUE);MoveWindow(clear,width-p(152),height-p(33),p(52),p(26),TRUE);
     MoveWindow(stopBtn,width-p(43),height-p(33),p(27),p(26),TRUE);
@@ -106,20 +109,21 @@ void paint_window(HWND w,HDC dc){
     RECT r{};GetClientRect(w,&r);nativeui::Canvas c(w,dc,r);if(!c)return;
     const auto& p=palette(dark);float width=c.width,height=c.height;
     c.fill(0,0,width,height,p.window);
-    c.fill(1,1,width-1,30,p.title);c.line(1,29.5f,width-1,29.5f,p.border);
-    c.text(L"ImageOptim",100,1,width-100,29,12,p.secondary,DWRITE_TEXT_ALIGNMENT_CENTER,true);
-    c.fill(1,30,width-1,56,p.header);
+    c.fill(1,1,width-1,32,p.title);c.line(1,31.5f,width-1,31.5f,p.border);
+    c.text(L"ImageOptim",12,1,width-220,31,12,p.text,DWRITE_TEXT_ALIGNMENT_LEADING,true);
+    c.line(width-142,8,width-142,24,p.border);
+    c.fill(1,32,width-1,58,p.header);
     float x=1;
     for(int i=0;i<4;++i){
         float cw=nativeui::dip(w,ListView_GetColumnWidth(list,i));
-        if(i==1)c.text(L"文件",x+8,30,x+cw-8,56,12,p.text);
-        else if(i==2||i==3)c.text(i==2?L"大小":L"已节省",x,30,x+cw-12,56,12,p.text,DWRITE_TEXT_ALIGNMENT_TRAILING);
-        if(sortColumn==i)c.text(ascending?L"▲":L"▼",x+cw-10,30,x+cw-1,56,8,p.muted,DWRITE_TEXT_ALIGNMENT_CENTER);
-        x+=cw;c.line(x-.5f,30,x-.5f,56,p.border);
+        if(i==1)c.text(L"文件",x+8,32,x+cw-8,58,12,p.text);
+        else if(i==2||i==3)c.text(i==2?L"大小":L"已节省",x,32,x+cw-12,58,12,p.text,DWRITE_TEXT_ALIGNMENT_TRAILING);
+        if(sortColumn==i)c.text(ascending?L"▲":L"▼",x+cw-10,32,x+cw-1,58,8,p.muted,DWRITE_TEXT_ALIGNMENT_CENTER);
+        x+=cw;c.line(x-.5f,32,x-.5f,58,p.border);
     }
-    c.line(1,55.5f,width-1,55.5f,p.border);
+    c.line(1,57.5f,width-1,57.5f,p.border);
     if(entries.empty()){
-        float mid=(56+height-40)/2;
+        float mid=(58+height-40)/2;
         c.text(L"↓",1,mid-57,width-1,mid+5,50,p.muted,DWRITE_TEXT_ALIGNMENT_CENTER);
         c.text(L"拖放图像文件到此处",1,mid+9,width-1,mid+31,15,p.secondary,DWRITE_TEXT_ALIGNMENT_CENTER);
         c.text(L"PNG · JPEG · GIF · SVG",1,mid+37,width-1,mid+52,11,p.muted,DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -142,13 +146,25 @@ void paint_button(const DRAWITEMSTRUCT& d){
     auto id=d.CtlID;bool top=id==Close||id==Minimize||id==Maximize||id==Preferences||id==CheckUpdate;
     c.fill(0,0,w,h,top?p.title:p.footer);
     if(id==Close||id==Minimize||id==Maximize){
-        unsigned color=id==Close?0xff605c:id==Minimize?0xffbd44:0x00ca4e;
-        if(hover)color=id==Close?0xee4945:id==Minimize?0xe5a42f:0x00b641;
-        c.circle(w/2,h/2,6.5f,color);return;
+        auto pressed=(d.itemState&ODS_SELECTED)!=0;
+        if(hover||pressed)c.fill(0,0,w,h,id==Close?0xe81123:p.hover);
+        unsigned ink=id==Close&&(hover||pressed)?0xffffff:p.text;
+        float x=w/2,y=h/2;
+        if(id==Minimize)c.line(x-5,y+3,x+5,y+3,ink);
+        else if(id==Close){c.line(x-4.5f,y-4.5f,x+4.5f,y+4.5f,ink);c.line(x+4.5f,y-4.5f,x-4.5f,y+4.5f,ink);}
+        else if(IsZoomed(GetParent(d.hwndItem))){
+            c.line(x-2,y-5,x+5,y-5,ink);c.line(x+5,y-5,x+5,y+2,ink);
+            c.line(x-5,y-2,x+2,y-2,ink);c.line(x+2,y-2,x+2,y+5,ink);
+            c.line(x+2,y+5,x-5,y+5,ink);c.line(x-5,y+5,x-5,y-2,ink);
+        }else{
+            c.line(x-4.5f,y-4.5f,x+4.5f,y-4.5f,ink);c.line(x+4.5f,y-4.5f,x+4.5f,y+4.5f,ink);
+            c.line(x+4.5f,y+4.5f,x-4.5f,y+4.5f,ink);c.line(x-4.5f,y+4.5f,x-4.5f,y-4.5f,ink);
+        }
+        return;
     }
     if(!top||hover)c.rounded(.5f,.5f,w-.5f,h-.5f,5,hover?p.hover:p.button,p.border,!top);
     wchar_t label[64]{};GetWindowTextW(d.hwndItem,label,64);
-    c.text(label,0,0,w,h,id==Add?18.0f:id==Preferences?16.0f:id==CheckUpdate?11.0f:12.0f,
+    c.text(label,0,0,w,h,id==Add?18.0f:(id==Preferences||id==CheckUpdate)?18.0f:12.0f,
         d.itemState&ODS_DISABLED?p.muted:p.text,DWRITE_TEXT_ALIGNMENT_CENTER);
 }
 void paint_row(const DRAWITEMSTRUCT& d){
@@ -240,9 +256,9 @@ void choose(HWND w){
     start_new(w,first);
 }
 void clear_records(HWND w){
-    // Experimental backups are deliberately retained on disk when records are removed.
+    // Session backups are cleaned when the application exits normally.
     if(std::any_of(entries.begin(),entries.end(),[](auto& e){return !e.result.backup.empty();})&&
-       MessageBoxW(w,L"清除列表记录？本次产生的隐藏原图备份仍保存在图片目录中。",Title,MB_YESNO|MB_ICONQUESTION)!=IDYES)return;
+       MessageBoxW(w,L"清除列表后将无法通过列表恢复这些原图，继续？",Title,MB_YESNO|MB_ICONQUESTION)!=IDYES)return;
     entries.clear();ListView_DeleteAllItems(list);footer();
 }
 std::vector<size_t> selected_or_all(){
@@ -268,6 +284,9 @@ void apply_theme(HWND w){
     if(themeBrush)DeleteObject(themeBrush);
     const auto& p=palette(dark);themeBrush=CreateSolidBrush(nativeui::rgb(p.window));
     BOOL useDark=dark;DwmSetWindowAttribute(w,20,&useDark,sizeof(useDark));
+    DWMNCRENDERINGPOLICY policy=DWMNCRP_DISABLED;
+    DwmSetWindowAttribute(w,DWMWA_NCRENDERING_POLICY,&policy,sizeof(policy));
+    DWORD noBorder=0xfffffffe;DwmSetWindowAttribute(w,34,&noBorder,sizeof(noBorder));
     DWORD corner=2;DwmSetWindowAttribute(w,33,&corner,sizeof(corner));
     auto bg=nativeui::rgb(p.window);
     ListView_SetBkColor(list,bg);ListView_SetTextBkColor(list,bg);ListView_SetTextColor(list,nativeui::rgb(p.text));
@@ -313,7 +332,7 @@ void list_menu(HWND w,POINT at){
     else if(cmd==SelectedAgain)start(w,std::move(indices));
     else if(cmd==Restore)revert(w);
     else if(cmd==Remove){
-        if(backup&&MessageBoxW(w,L"移除记录后隐藏原图备份仍会保留，继续？",Title,MB_YESNO)!=IDYES)return;
+        if(backup&&MessageBoxW(w,L"移除记录后将无法通过列表恢复这些原图，继续？",Title,MB_YESNO)!=IDYES)return;
         for(auto i=indices.rbegin();i!=indices.rend();++i){entries.erase(entries.begin()+static_cast<std::ptrdiff_t>(*i));ListView_DeleteItem(list,static_cast<int>(*i));}
         layout(w);footer();
     }
@@ -354,11 +373,26 @@ LRESULT CALLBACK WindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         }
         auto button=[&](UINT id,const wchar_t* title){auto b=CreateWindowW(L"BUTTON",title,WS_CHILD|WS_TABSTOP|BS_OWNERDRAW,0,0,0,0,w,reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),nullptr,nullptr);SetWindowSubclass(b,HoverProc,1,0);return b;};
         add=button(Add,L"+");clear=button(Clear,L"清除");stopBtn=button(Stop,L"■");again=button(Again,L"↻  再优化");
-        prefs=button(Preferences,L"⚙");check=button(CheckUpdate,L"检查更新");closeBtn=button(Close,L"关闭");minBtn=button(Minimize,L"最小化");maxBtn=button(Maximize,L"最大化");
+        prefs=button(Preferences,L"⚙");check=button(CheckUpdate,L"↻");closeBtn=button(Close,L"关闭");minBtn=button(Minimize,L"最小化");maxBtn=button(Maximize,L"最大化");
         for(auto c:{add,prefs,check,closeBtn,minBtn,maxBtn})ShowWindow(c,SW_SHOW);
+        HWND tips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,
+            CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,w,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(tips){
+            auto tip=[&](HWND control,const wchar_t* label){TOOLINFOW info{};info.cbSize=sizeof(info);
+                info.uFlags=TTF_IDISHWND|TTF_SUBCLASS;info.hwnd=w;info.uId=reinterpret_cast<UINT_PTR>(control);
+                info.lpszText=const_cast<wchar_t*>(label);SendMessageW(tips,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&info));};
+            tip(check,L"检查更新");tip(prefs,L"偏好设置");tip(minBtn,L"最小化");tip(maxBtn,L"最大化 / 还原");tip(closeBtn,L"关闭");
+        }
         DragAcceptFiles(w,TRUE);layout(w);apply_theme(w);footer();return 0;
     }
     case WM_NCCALCSIZE:return 0;
+    case WM_NCPAINT:return 0;
+    case WM_NCACTIVATE:{
+        auto result=DefWindowProcW(w,msg,wp,-1);
+        RedrawWindow(w,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+        return result;
+    }
+    case WM_DWMCOMPOSITIONCHANGED:apply_theme(w);return 0;
     case WM_NCHITTEST:{
         POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};ScreenToClient(w,&pt);RECT r{};GetClientRect(w,&r);
         int border=nativeui::px(w,6);
@@ -367,7 +401,7 @@ LRESULT CALLBACK WindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
             if(top&&left)return HTTOPLEFT;if(top&&right)return HTTOPRIGHT;if(bottom&&left)return HTBOTTOMLEFT;if(bottom&&right)return HTBOTTOMRIGHT;
             if(top)return HTTOP;if(bottom)return HTBOTTOM;if(left)return HTLEFT;if(right)return HTRIGHT;
         }
-        if(pt.y<nativeui::px(w,30)&&ChildWindowFromPointEx(w,pt,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED)==w)return HTCAPTION;
+        if(pt.y<nativeui::px(w,32)&&ChildWindowFromPointEx(w,pt,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED)==w)return HTCAPTION;
         return HTCLIENT;
     }
     case WM_GETMINMAXINFO:{auto p=reinterpret_cast<MINMAXINFO*>(lp);p->ptMinTrackSize={nativeui::px(w,550),nativeui::px(w,320)};
@@ -376,7 +410,7 @@ LRESULT CALLBACK WindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
             p->ptMaxSize={mi.rcWork.right-mi.rcWork.left,mi.rcWork.bottom-mi.rcWork.top};
         }return 0;}
     case WM_DPICHANGED:{auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(w,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);layout(w);return 0;}
-    case WM_SIZE:layout(w);return 0;
+    case WM_SIZE:layout(w);if(maxBtn)InvalidateRect(maxBtn,nullptr,FALSE);return 0;
     case WM_MEASUREITEM:{auto d=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);if(d->CtlID==Jobs){d->itemHeight=static_cast<UINT>(nativeui::px(w,43));return TRUE;}break;}
     case WM_DRAWITEM:{auto d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->CtlType==ODT_BUTTON){paint_button(*d);return TRUE;}if(d->CtlID==Jobs){paint_row(*d);return TRUE;}break;}
     case WM_PAINT:{PAINTSTRUCT ps{};auto dc=BeginPaint(w,&ps);paint_window(w,dc);EndPaint(w,&ps);return 0;}
@@ -401,7 +435,7 @@ LRESULT CALLBACK WindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     }
     case WM_LBUTTONUP:{
         POINT at{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-        if(at.y>=nativeui::px(w,30)&&at.y<nativeui::px(w,56)){
+        if(at.y>=nativeui::px(w,32)&&at.y<nativeui::px(w,58)){
             int x=nativeui::px(w,1);for(int i=0;i<4;++i){x+=ListView_GetColumnWidth(list,i);if(at.x<x){sort_entries(w,i);break;}}return 0;
         }break;
     }
@@ -450,18 +484,23 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     if(argv&&argc==2&&std::wstring(argv[1])==L"--settings-roundtrip-test"){
         LocalFree(argv);auto a=nativeopt::load_settings();return nativeopt::save_settings(a)?0:2;
     }
+    if(argv&&argc==4&&std::wstring(argv[1])==L"--commit-only-test"){
+        fs::path input=argv[2],backupDir=argv[3];LocalFree(argv);std::atomic_bool cancel=false;Options o;
+        auto r=nativeopt::optimize(input,o,cancel,true,{},backupDir);
+        return r.success&&r.changed&&!r.backup.empty()&&r.backup.parent_path()==backupDir?0:3;
+    }
     if(argv&&argc==4&&std::wstring(argv[1])==L"--restore-test"){
         fs::path input=argv[2],backup=argv[3];LocalFree(argv);std::wstring error;
         return nativeopt::restore(input,backup,error)?0:4;
     }
     if(argv&&argc==3){
         std::wstring mode=argv[1];fs::path input=argv[2];
-        if(mode==L"--self-test"||mode==L"--commit-test"||mode==L"--lossy-test"||mode==L"--commit-only-test"||mode==L"--cancel-test"){
+        if(mode==L"--self-test"||mode==L"--commit-test"||mode==L"--lossy-test"||mode==L"--session-backup-test"||mode==L"--cancel-test"){
             LocalFree(argv);std::atomic_bool cancel=mode==L"--cancel-test";Options o;o.lossy=mode==L"--lossy-test";
-            auto r=nativeopt::optimize(input,o,cancel,mode==L"--commit-test"||mode==L"--commit-only-test"||mode==L"--cancel-test");
+            auto r=nativeopt::optimize(input,o,cancel,mode==L"--commit-test"||mode==L"--session-backup-test"||mode==L"--cancel-test");
             if(mode==L"--cancel-test")return r.cancelled&&!r.changed?0:5;
             if(!r.success)return 2;
-            if(mode==L"--commit-only-test")return r.changed&&!r.backup.empty()?0:3;
+            if(mode==L"--session-backup-test")return r.changed&&!r.backup.empty()&&r.backup.parent_path().parent_path().filename()==L"ImageOptimWin"?0:3;
             if(mode==L"--commit-test"){
                 if(!r.changed||r.backup.empty())return 3;
                 std::wstring error;if(!nativeopt::restore(input,r.backup,error))return 4;

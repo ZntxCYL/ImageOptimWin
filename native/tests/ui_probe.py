@@ -25,6 +25,13 @@ get_rect=bind(user,"GetWindowRect",w.BOOL,w.HWND,c.POINTER(w.RECT))
 foreground=bind(user,"SetForegroundWindow",w.BOOL,w.HWND)
 post=bind(user,"PostMessageW",w.BOOL,w.HWND,w.UINT,w.WPARAM,w.LPARAM)
 dpi=bind(user,"GetDpiForWindow",w.UINT,w.HWND)
+show=bind(user,"ShowWindow",w.BOOL,w.HWND,c.c_int)
+iconic=bind(user,"IsIconic",w.BOOL,w.HWND)
+zoomed=bind(user,"IsZoomed",w.BOOL,w.HWND)
+client_rect=bind(user,"GetClientRect",w.BOOL,w.HWND,c.POINTER(w.RECT))
+client_screen=bind(user,"ClientToScreen",w.BOOL,w.HWND,c.POINTER(w.POINT))
+get_foreground=bind(user,"GetForegroundWindow",w.HWND)
+send=bind(user,"SendMessageW",c.c_ssize_t,w.HWND,w.UINT,w.WPARAM,w.LPARAM)
 
 def find_window(proc,title,timeout=25):
     until=time.monotonic()+timeout
@@ -67,6 +74,37 @@ def capture(hwnd,output,expected):
     print(f"Captured {output.name}: {im.size}, dpi={dpi(hwnd)}",flush=True)
     return im
 
+def check_chrome(hwnd,im,theme):
+    outer=w.RECT();client=w.RECT();origin=w.POINT(0,0)
+    assert get_rect(hwnd,c.byref(outer)) and client_rect(hwnd,c.byref(client)) and client_screen(hwnd,c.byref(origin))
+    assert (origin.x,origin.y,client.right,client.bottom)==(outer.left,outer.top,outer.right-outer.left,outer.bottom-outer.top),"unexpected non-client frame"
+    scale=dpi(hwnd)/96
+    colors=dict((rgb,n) for n,rgb in im.crop((0,0,im.width,round(32*scale))).getcolors(im.width*im.height))
+    assert all(colors.get(tuple(bytes.fromhex(h)),0)<10 for h in ("ff605c","ffbd44","00ca4e")), "macOS caption buttons still present"
+    fill=tuple(bytes.fromhex("ffffff" if theme=="Light" else "1f1f20"))
+    for x in (round(4*scale),im.width-1-round(4*scale)):
+        assert im.getpixel((x,im.height//2))==fill,("extra frame",theme,x)
+
+def activation_cycle(proc,hwnd,app,out,theme,palette,baseline):
+    other=subprocess.Popen([str(app),"--ui-preview-test","empty"],cwd=app.parent);other_hwnd=None
+    switched=False
+    try:
+        other_hwnd=find_window(other,"ImageOptimWin")
+        for i in range(3):
+            foreground(other_hwnd);time.sleep(.15)
+            switched |= get_foreground()==other_hwnd
+            send(hwnd,0x0086,0,0)
+            foreground(hwnd);send(hwnd,0x0086,1,0);time.sleep(.15)
+        show(hwnd,6);time.sleep(.2);assert iconic(hwnd),"minimize failed"
+        show(hwnd,9);time.sleep(.2);assert not iconic(hwnd),"restore failed"
+        show(hwnd,3);time.sleep(.2);assert zoomed(hwnd),"maximize failed"
+        show(hwnd,9);time.sleep(.2);assert not zoomed(hwnd),"unmaximize failed"
+    finally:stop(other,other_hwnd)
+    after=capture(hwnd,out/f"native-{theme.lower()}-reactivated.png",palette)
+    assert after.size==baseline.size,(after.size,baseline.size)
+    check_chrome(hwnd,after,theme)
+    print(f"Activation/minimize/maximize/restore frame PASS ({theme}); foreground switch observed={switched}",flush=True)
+
 def stop(proc,hwnd=None):
     if hwnd:post(hwnd,0x0010,0,0)
     try:proc.wait(timeout=8)
@@ -98,9 +136,12 @@ def main():
                 finally:stop(proc,hwnd)
                 proc=subprocess.Popen([str(app),"--ui-preview-test","empty"],cwd=app.parent);hwnd=None
                 try:
-                    hwnd=find_window(proc,"ImageOptimWin");im=capture(hwnd,out/f"native-{theme.lower()}-empty.png",palette)
+                    native_palette=[(h,n) for h,n in palette if h not in ("ff605c","ffbd44","00ca4e")]
+                    hwnd=find_window(proc,"ImageOptimWin");im=capture(hwnd,out/f"native-{theme.lower()}-empty.png",native_palette)
                     scale=dpi(hwnd)/96
                     assert abs(im.width/scale-680)<=8 and abs(im.height/scale-450)<=8,im.size
+                    check_chrome(hwnd,im,theme)
+                    activation_cycle(proc,hwnd,app,out,theme,native_palette,im)
                 finally:stop(proc,hwnd)
             settings.write_text(json.dumps({"ThemeMode":"Light"}),encoding="utf-8")
             for mode,title,colors in (

@@ -18,7 +18,7 @@ struct Result {
     bool success=false, changed=false, cancelled=false;
 };
 bool supported(const fs::path&);
-Result optimize(const fs::path&,const Options&,std::atomic_bool&,bool commit,const fs::path& backup={});
+Result optimize(const fs::path&,const Options&,std::atomic_bool&,bool commit,const fs::path& backup={},const fs::path& backupDirectory={});
 bool restore(const fs::path& source,const fs::path& backup,std::wstring& error);
 fs::path tools_directory();
 }
