@@ -28,7 +28,7 @@ void write_bytes(const fs::path&,const Bytes&);
 std::string sha256(const Bytes&);
 Release verify_manifest(const Bytes&,const Bytes&,bool cnb=false);
 std::optional<Release> check(std::atomic_bool& cancel);
-fs::path download(const Release&,std::atomic_bool& cancel);
+fs::path download(const Release&,std::atomic_bool& cancel,std::atomic_uint* progress=nullptr);
 void extract_verified(const fs::path& zip,const Release&,const fs::path& stage);
 void launch_updater(const Release&,const fs::path& workspace);
 bool health_marker(const std::wstring& token);

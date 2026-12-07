@@ -1,7 +1,7 @@
 name: Windows bundled build
 on:
   push:
-    branches-ignore: [experiment/native-v1, main]
+    branches-ignore: [experiment/native-v1, fix/native-ui-parity, main]
   pull_request:
   workflow_dispatch:
 jobs:

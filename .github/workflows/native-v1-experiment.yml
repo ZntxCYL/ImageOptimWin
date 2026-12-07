@@ -1,7 +1,7 @@
 name: Native Windows build and signed release
 on:
   push:
-    branches: [experiment/native-v1, main]
+    branches: [experiment/native-v1, fix/native-ui-parity, main]
     tags: ["v[1-9]*"]
     paths: ['native/**', '.github/workflows/native-v1-experiment.yml', 'src/ImageOptim.Win/update-config.json', 'src/ImageOptim.Win/Assets/AppIcon.ico']
   workflow_dispatch:
@@ -83,6 +83,17 @@ jobs:
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/nodejs/node/v22.16.0/LICENSE" -OutFile dist/legacy-base/node-LICENSE.txt
           python native/release_tools.py transition --directory dist --old-dir dist/legacy-base --node-license dist/legacy-base/node-LICENSE.txt
           if ($LASTEXITCODE) { throw "Legacy migration package failed" }
+      - name: Capture native UI and original WPF reference on Windows
+        shell: pwsh
+        run: |
+          python native/tests/ui_probe.py dist/native-preview/ImageOptim.Win.exe dist/legacy-base/ImageOptimWin-win-x64-Bundled.zip dist/ui-preview
+          if ($LASTEXITCODE) { throw "Native UI visual regression failed" }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ImageOptimWin-ui-preview
+          path: dist/ui-preview
+          if-no-files-found: warn
       - name: Exercise real v0.9.6 updater and native application startup
         shell: pwsh
         run: |

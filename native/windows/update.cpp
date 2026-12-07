@@ -60,7 +60,7 @@ Url parse_url(const std::wstring& url){
 }
 struct Response{Bytes data;std::wstring location;DWORD status=0;};
 std::wstring header(HINTERNET request,DWORD query){DWORD n=0;WinHttpQueryHeaders(request,query,WINHTTP_HEADER_NAME_BY_INDEX,nullptr,&n,WINHTTP_NO_HEADER_INDEX);if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||n>65536)return {};std::wstring v(n/sizeof(wchar_t),L'\0');if(!WinHttpQueryHeaders(request,query,WINHTTP_HEADER_NAME_BY_INDEX,v.data(),&n,WINHTTP_NO_HEADER_INDEX))return {};v.resize(n/sizeof(wchar_t));while(!v.empty()&&v.back()==L'\0')v.pop_back();return v;}
-Response request(const std::wstring& url,std::uint64_t max,std::atomic_bool& cancel,bool redirectOnly=false){
+Response request(const std::wstring& url,std::uint64_t max,std::atomic_bool& cancel,bool redirectOnly=false,std::atomic_uint* progress=nullptr){
     require(!cancel.load(),"Cancelled");
     auto u=parse_url(url);Internet session(WinHttpOpen(L"ImageOptimWin-Native/1.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,WINHTTP_NO_PROXY_NAME,WINHTTP_NO_PROXY_BYPASS,0));require(session.h!=nullptr,"WinHTTP open");
     WinHttpSetTimeouts(session.h,3500,3500,5000,5000);Internet connection(WinHttpConnect(session.h,u.host.c_str(),443,0));require(connection.h!=nullptr,"Connection failed");
@@ -69,10 +69,10 @@ Response request(const std::wstring& url,std::uint64_t max,std::atomic_bool& can
     if(out.status>=300&&out.status<400){out.location=header(req.h,WINHTTP_QUERY_LOCATION);require(!out.location.empty(),"Redirect missing location");return out;}
     require(out.status==200,"HTTP error");if(redirectOnly)return out;
     const auto deadline=std::chrono::steady_clock::now()+(max>65536?std::chrono::minutes(10):std::chrono::minutes(1));
-    std::array<unsigned char,65536> block{};for(;;){require(!cancel.load()&&std::chrono::steady_clock::now()<deadline,"Download cancelled or timed out");DWORD got=0;require(WinHttpReadData(req.h,block.data(),static_cast<DWORD>(block.size()),&got)!=FALSE,"Read failed");if(!got)break;require(out.data.size()+got<=max,"Response too large");out.data.insert(out.data.end(),block.begin(),block.begin()+got);}return out;
+    std::array<unsigned char,65536> block{};for(;;){require(!cancel.load()&&std::chrono::steady_clock::now()<deadline,"Download cancelled or timed out");DWORD got=0;require(WinHttpReadData(req.h,block.data(),static_cast<DWORD>(block.size()),&got)!=FALSE,"Read failed");if(!got)break;require(out.data.size()+got<=max,"Response too large");out.data.insert(out.data.end(),block.begin(),block.begin()+got);if(progress)progress->store(static_cast<unsigned>(out.data.size()*100ull/max));}return out;
 }
 std::wstring next_url(const std::wstring& url,const std::wstring& loc){if(loc.starts_with(L"https://"))return loc;auto u=parse_url(url);require(loc.starts_with(L"/")&&!loc.starts_with(L"//"),"Unsafe redirect");return L"https://"+u.host+loc;}
-Bytes fetch(std::wstring url,std::uint64_t max,std::atomic_bool& cancel){for(int i=0;i<8;++i){auto r=request(url,max,cancel);if(r.status==200)return r.data;url=next_url(url,r.location);parse_url(url);}throw std::runtime_error("Too many redirects");}
+Bytes fetch(std::wstring url,std::uint64_t max,std::atomic_bool& cancel,std::atomic_uint* progress=nullptr){for(int i=0;i<8;++i){auto r=request(url,max,cancel,false,progress);if(r.status==200)return r.data;url=next_url(url,r.location);parse_url(url);}throw std::runtime_error("Too many redirects");}
 std::string latest(bool cnb,std::atomic_bool& cancel){
     auto origin=std::wstring(cnb?L"https://cnb.cool":L"https://github.com");auto prefix=origin+RepoPath+(cnb?L"/-/releases/tag/v":L"/releases/tag/v");auto url=origin+RepoPath+(cnb?L"/-/badge/release.link":L"/releases/latest");
     for(int i=0;i<5;++i){if(url.starts_with(prefix)){auto version=narrow(url.substr(prefix.size()));ver(version);return version;}auto r=request(url,65536,cancel,true);require(r.status>=300&&r.status<400,"No release redirect");url=next_url(url,r.location);require(parse_url(url).host==(cnb?L"cnb.cool":L"github.com"),"Untrusted release redirect");}throw std::runtime_error("Release redirect limit");
@@ -118,13 +118,14 @@ std::optional<Release> check(std::atomic_bool& cancel){
         shared->ready.wait_for(lock,std::chrono::milliseconds(40));
     }
 }
-fs::path download(const Release& release,std::atomic_bool& cancel){
+fs::path download(const Release& release,std::atomic_bool& cancel,std::atomic_uint* progress){
     auto r=verify_manifest(release.manifest,release.signature,release.cnb);
     require(ver(r.version)>ver(CurrentVersion),"Downgrade blocked");Bytes archive;
     bool fetched=false;
     for(bool cnb:{r.cnb,!r.cnb}){
         require(!cancel.load(),"Cancelled");
-        try{archive=fetch(release_url(cnb,r.version,NativeArchive),r.size,cancel);}catch(...){continue;}
+        if(progress)progress->store(0);
+        try{archive=fetch(release_url(cnb,r.version,NativeArchive),r.size,cancel,progress);}catch(...){continue;}
         // A tampered or truncated payload is not treated as a network error.
         require(archive.size()==r.size&&sha256(archive)==r.sha,"Archive hash mismatch");fetched=true;break;
     }
